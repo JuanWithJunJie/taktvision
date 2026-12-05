@@ -1,0 +1,5 @@
+video_name,step_code,label,start_sec,end_sec
+station_sample.mp4,OP1,pick_unit,1.200,2.800
+station_sample.mp4,OP2,peel_film,3.000,5.200
+station_sample.mp4,OP3,visual_inspect,5.400,8.100
+station_sample.mp4,OP4,place_output,8.300,10.100

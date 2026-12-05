@@ -1,0 +1,71 @@
+station:
+  factory: "Shenzhen Smart Factory"
+  line: "Line-A · Assembly"
+  station: "ST-07 · Screen Prep & Check"
+  shift: "Day Shift · Team A"
+  takt_target_sec: 12.0
+
+steps:
+  - code: "OP1"
+    label: "pick_unit"
+    display_name: "取料 / Pick Unit"
+    target_sec: 2.5
+  - code: "OP2"
+    label: "peel_film"
+    display_name: "撕膜 / Peel Film"
+    target_sec: 2.8
+  - code: "OP3"
+    label: "visual_inspect"
+    display_name: "外观检测 / Inspect"
+    target_sec: 3.5
+  - code: "OP4"
+    label: "place_output"
+    display_name: "放料 / Place Output"
+    target_sec: 2.5
+
+video:
+  default_source: "demo"
+  rtsp_url: ""
+  max_reconnect_attempts: 5
+  reconnect_delay_sec: 2.0
+  stream_fps: 24.0
+
+model:
+  backend: "auto"
+  weights_path: "artifacts/tcn_sop.pt"
+  onnx_path: "artifacts/tcn_sop.onnx"
+  metadata_path: "artifacts/model_meta.json"
+  window_sizes: [32, 48, 64]
+  target_window: 48
+  feature_dim: 252
+
+engine:
+  confidence_threshold: 0.45
+  confirm_frames: 4
+  step_timeout_sec: 6.5
+  transition_cooldown_sec: 0.6
+  slow_ratio_threshold: 1.45
+  watchdog_timeout_sec: 8.0
+  save_snapshots: true
+  save_logs: true
+
+mes:
+  enabled: false
+  endpoint: ""
+  bearer_token: ""
+  timeout_sec: 5.0
+
+grok:
+  enabled: true
+  base_url: "https://api.x.ai/v1"
+  model: "grok-4.7"
+  api_key_env: "XAI_API_KEY"
+  timeout_sec: 25.0
+  language: "zh-CN"
+
+paths:
+  runs_dir: "runs"
+  pending_dir: "data/pending"
+  features_dir: "data/features"
+  videos_dir: "data/videos"
+  timeline_csv: "data/sample_timeline.csv"
