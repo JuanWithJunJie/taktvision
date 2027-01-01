@@ -1,135 +1,109 @@
-# TaktVision
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/art/midnight.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/art/sunset.svg" />
+  <img src="docs/art/sunset.svg" width="100%" alt="TaktVision · A pixel inspection station on the night shift" />
+</picture>
 
-**Real-Time AI SOP Compliance, Takt Time Analytics & Web Control Room for Manufacturing Stations**
+[简体中文](README_CN.md) · **[Demo](#quick-start)** · [Results](#find-the-slow-step) · [Camera](#connect-a-camera)
 
-[中文文档 (README_CN.md)](README_CN.md)
+**TaktVision** tracks hand movements through each step of assembly. A station can meet its 12-second target while inspection runs late. The cycle report shows where the extra seconds went.
 
-TaktVision is an open-source industrial vision and operations telemetry system built for manual assembly and inspection stations. It combines position-invariant **252-dim hand kinematics**, a lightweight **Dilated Residual 1D-TCN (`ActionTCN`)** with **ONNX Runtime** edge export, a UI-agnostic **dynamic N-step SOP state machine**, a real-time **FastAPI + WebSocket Web Control Room**, and optional **xAI Grok (`grok-4.7`)** Lean Kaizen bottleneck diagnostics.
+## Quick start
 
----
-
-## Highlights
-
-- **10-Second Zero-Hardware Demo**: Run `taktvision serve --demo` with zero GPU or camera setup to experience the live dual-hand workstation simulator, Takt Time charts, bottleneck bars, and Grok diagnostics in your browser.
-- **Position- & Scale-Invariant Hand Kinematics (252-dim)**: Encodes up to 2 hands (21 landmarks each) relative to the wrist origin, normalized by palm span, plus frame-to-frame temporal velocity—robust across camera angles and operator height.
-- **ActionTCN + ONNX Edge Deployment**: Dilated residual 1D convolutions with temporal attention pooling (`src/taktvision/modeling/tcn.py`), exportable via `taktvision export-onnx` for PyTorch-free CPU deployment.
-- **Dynamic N-Step SOP Configuration**: Define arbitrary operation sequences, per-step target durations, and station Takt Time targets in `config.yaml` or hot-edit them directly from the Web UI.
-- **Production-Grade Telemetry & Data Loop**:
-  - Real-time USB camera / RTSP auto-reconnect + inference watchdog heartbeat
-  - Step duration, Cycle Time (CT), Takt adherence rate, and cross-cycle slow-step anomaly flags
-  - Automatic hard-negative sample capture on timeouts + one-click manual sample flagging (`taktvision ingest`)
-  - MES HTTP JSON webhook reporting + standalone offline HTML/SVG multi-station reports
-- **xAI Grok Line Diagnostics**: Integrates with xAI's API (`https://api.x.ai/v1/chat/completions`, default `grok-4.7` via `XAI_API_KEY`) to diagnose bottlenecks and recommend Lean workstation improvements, with a deterministic offline Lean analyzer fallback.
-
----
-
-## Architecture
-
-```text
-Video Source (Demo Simulator / Local File / USB Camera / RTSP + Auto-Reconnect)
-   │
-   ▼
-Hand Tracker (MediaPipe Hands) ──► HandKinematicsEncoder (252-dim: Wrist-Relative Pose + Velocity)
-   │
-   ▼
-TemporalPredictor (Multi-scale ActionTCN via ONNX Runtime / PyTorch / Demo + EMA Smoothing)
-   │
-   ▼
-SopSequenceEngine (Pure-Python N-step State Machine: Cooldown · Hit Streak · Timeout · Takt CT · Quality)
-   │
-   ├──► FastAPI Web Control Room (/ws/telemetry · /stream/video · Dynamic SOP Config · Live Charts)
-   ├──► GrokLineAdvisor (xAI Grok API / Offline Kaizen Diagnostics)
-   ├──► MesWebhookClient (Cycle-Completion HTTP JSON Push)
-   └──► Offline HTML+SVG Multi-Station Reports & Hard-Negative Retraining Loop
-```
-
----
-
-## Quick Start
-
-### 1. Install (Core + Web Control Room)
+Run a simulated screen inspection station with Python 3.10+ (tested on 3.11). No camera, GPU or API key required. On Windows PowerShell, replace the `source` line with `.\.venv\Scripts\Activate.ps1`.
 
 ```bash
+git clone https://github.com/JuanWithJunJie/taktvision.git
+cd taktvision
 python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
 source .venv/bin/activate
-
-pip install -e .
-```
-
-### 2. Launch Instant Demo Dashboard
-
-```bash
+python -m pip install -e .
 taktvision serve --demo
 ```
 
-Open **http://127.0.0.1:8000** in your browser. You will see:
-- Live animated dual-hand workstation simulator & real-time telemetry HUD
-- Dynamic SOP step cards with confidence meters and elapsed timers
-- Cycle Time trend vs dashed Takt Target line & per-step bottleneck bars
-- One-click **Grok Diagnostics**, **Flag Sample**, **HTML Report**, and **SOP Config Editor**
+Open the [cycle report](http://127.0.0.1:8000/api/report) after a few cycles. Refresh for a new snapshot. The [live state](http://127.0.0.1:8000/api/state) shows the current run as JSON. Look for `is_demo: true` and `backend: "demo-simulator"`.
 
-### 3. Enable Real Camera / Video / TCN Training (Optional Vision Extra)
+> [!NOTE]
+> The dashboard file `src/taktvision/web/static/index.html` is missing from this checkout. Opening `/` returns HTTP 500. The report, live state and [interactive API](http://127.0.0.1:8000/docs) work independently.
+
+## Find the slow step
+
+The [default station](config.yaml) has four steps. Every third cycle, the [simulator](src/taktvision/perception/video_source.py) holds the inspection action longer. Compare cycles 2 and 3 in `recent_events` and `summary.cycle_times_sec`.
+
+| One demo run | Cycle 1 | Cycle 2 | Cycle 3 | Cycle 4 |
+| --- | ---: | ---: | ---: | ---: |
+| OP3 · Inspect (target 3.5 s) | 2.93 s | 3.20 s | **4.59 s** | 2.88 s |
+| Full cycle (target 12 s) | 8.55 s | 8.63 s | **11.12 s** | 8.50 s |
+
+All four units finished on time. Inspection took **1.39 seconds longer** in cycle 3 than in cycle 2. That difference is easy to miss if you only watch the total.
+
+- **Cycle time** measures one trip through pick → peel → inspect → place. `takt_adherence_pct` counts the share of completed cycles within the target.
+- **Step completion** counts confirmed steps versus timeouts. `pass_rate_pct` measures this ratio. Measure screen defects separately.
+- **Demo timing** varies slightly. The simulator supplies labels. Use your own footage to evaluate recognition accuracy.
+
+Save an HTML report with embedded charts or run diagnostics from a second terminal in the same environment. Use `--run-dir runs/<run_id>` to select one session.
 
 ```bash
-pip install -e ".[vision]"
+taktvision report --output station.html
+taktvision diagnose
 ```
 
-Place training videos in `data/videos/`, annotate intervals in `data/sample_timeline.csv`, then run:
+## Connect a camera
+
+Bring your own training clips and labels. The repository includes a [CSV template](data/sample_timeline.csv). Put clips in `data/videos/` and fill the CSV with one interval per action. Match `step_code` and `label` to [config.yaml](config.yaml).
+
+```csv
+video_name,step_code,label,start_sec,end_sec
+sample.mp4,OP1,pick_unit,0.0,2.5
+sample.mp4,OP2,peel_film,2.5,5.3
+```
+
+Stop the demo with Ctrl+C. Set `model.backend` to `onnx` in your config for explicit model selection. The default `auto` can fall back to the simulator when artifacts are missing.
 
 ```bash
-taktvision extract                          # Extract 252-dim wrist-relative kinematics (.npy)
-taktvision train --epochs 60                # Train Dilated Residual ActionTCN
-taktvision export-onnx                      # Export ONNX model for lightweight edge inference
-taktvision serve                            # Launch Web dashboard and select Camera / RTSP / Upload Video
+python -m pip install -e ".[vision]"
+taktvision extract
+taktvision train --epochs 60
+python -m pip install onnx onnxscript
+taktvision export-onnx
+taktvision serve
 ```
 
----
+In [API docs](http://127.0.0.1:8000/docs), send `POST /api/control/start` with `{"source":"0"}` for the first USB camera, or supply a video path or RTSP URL. Check `/api/state` for `onnxruntime-tcn`. For PyTorch, keep `artifacts/tcn_sop.pt`, set the backend to `pytorch` and skip ONNX installation and export. Both backends use `artifacts/model_meta.json`.
 
-## CLI Reference
+## How it works
+
+1. **Track hands.** MediaPipe tracks up to 21 landmarks per hand. Wrist-relative coordinates, palm normalization and frame-to-frame velocity produce 252 values per frame.
+2. **Recognize actions.** [ActionTCN](src/taktvision/modeling/tcn.py) reads a sequence of frames. The [predictor](src/taktvision/modeling/predictor.py) smooths class scores before a step is confirmed.
+3. **Time the sequence.** The SOP engine checks confidence, consecutive hits, cooldown and timeout. Edit the list of steps in the config or send a complete configuration to `PUT /api/config`.
+4. **Review exceptions.** Listen on `/ws/telemetry`, view real video at `/stream/video`, or use `POST /api/control/mark-sample` to flag an example. Review pending samples before running `taktvision ingest`.
+
+### Data and integrations
+
+Keep the API on localhost. With no `XAI_API_KEY`, diagnostics use local rules. With Grok enabled and that key set, requesting diagnostics sends station metrics and recent events to xAI. The optional MES webhook sends completed cycles to your configured endpoint. It is off by default. Keep keys and production data out of Git.
+
+### Command reference
 
 | Command | Description |
 |---|---|
-| `taktvision serve [--demo] [--host 127.0.0.1] [--port 8000]` | Start FastAPI Web Control Room |
+| `taktvision serve [--demo] [--host 127.0.0.1] [--port 8000]` | Start the API. Add `--demo` to run the simulator. |
 | `taktvision extract [--video FILE \| --video-dir DIR]` | Extract 252-dim hand kinematics features |
 | `taktvision train [--epochs 60] [--lr 1e-3] [--val-video NAME]` | Train `ActionTCN` model |
 | `taktvision export-onnx` | Export PyTorch checkpoint to ONNX |
-| `taktvision ingest [--clean]` | Merge captured hard-negative samples into training set |
+| `taktvision ingest [--clean]` | Ingest pending samples. Check the labels first. |
 | `taktvision report [--run-dir DIR] [--output production_report.html]` | Generate offline HTML+SVG production report |
 | `taktvision diagnose [--run-dir DIR]` | Run xAI Grok (or offline Lean) bottleneck analysis |
 
----
+Pass a custom config before the command, e.g. `taktvision --config station.yaml serve --demo`.
 
-## Enabling Live xAI Grok Diagnostics
-
-Set your xAI API key before starting the server (or paste a session-only key inside the Web UI panel):
+### Development
 
 ```bash
-# Linux / macOS
-export XAI_API_KEY="xai-..."
-taktvision serve --demo
-
-# Windows PowerShell
-$env:XAI_API_KEY="xai-..."
-taktvision serve --demo
-```
-
-When `XAI_API_KEY` is not set, TaktVision automatically uses its built-in offline Lean heuristic analyzer so factory intranets work seamlessly without internet access.
-
----
-
-## Development & Testing
-
-```bash
-pip install -e ".[dev]"
-pytest -v
+python -m pip install -e ".[dev]"
+python -m pytest -v
 ruff check src tests
 ```
 
 ---
 
-## License
-
-Released under the [MIT License](LICENSE).
+[Jero](https://github.com/JuanWithJunJie) · [MIT](LICENSE) · For a Chinese introduction to AI on the factory floor, see [30 天 AI 术语科普营](https://github.com/JuanWithJunJie/30-AI-).
