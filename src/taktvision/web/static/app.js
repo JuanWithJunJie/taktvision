@@ -8,17 +8,18 @@
   ];
 
   const el = (id) => document.getElementById(id);
+  const esc = (value) => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const modal = el("configModal");
   const canvas = el("demoCanvas");
   const ctx = canvas.getContext("2d");
   const mjpeg = el("mjpegStream");
 
-  let latestState = null;
   let currentConfig = null;
-  let ws = null;
   let mjpegActive = false;
 
   function showToast(msg) {
     const t = el("toast");
+    (modal.open ? modal : document.body).append(t);
     t.textContent = msg;
     t.classList.remove("hidden");
     clearTimeout(t._timer);
@@ -113,7 +114,7 @@
     );
 
     // Draw articulated 21-point dual hands
-    const hands = state?.hands || [];
+    const hands = state?.running ? state.hands : [];
     hands.forEach((hand, hIdx) => {
       const lms = hand.landmarks || [];
       if (lms.length < 21) return;
@@ -137,7 +138,7 @@
   function renderCtChart(cycleTimes, taktTarget) {
     const wrap = el("ctChartWrap");
     if (!cycleTimes || cycleTimes.length === 0) {
-      wrap.innerHTML = '<div class="empty-hint">完成首个周期后显示 CT 折线...</div>';
+      wrap.innerHTML = '<div class="empty-hint">完成首个周期后显示用时趋势</div>';
       return;
     }
     const w = 360, h = 135, padL = 34, padR = 14, padT = 16, padB = 22;
@@ -188,13 +189,13 @@
       return `
         <div class="${cls}">
           <div class="step-top">
-            <span class="step-code">${s.code}</span>
+            <span class="step-code">${esc(s.code)}</span>
             <span class="step-badge ${badgeColor}">${statusLabel(s.status)}</span>
           </div>
-          <div class="step-name">${s.display_name}</div>
+          <div class="step-name">${esc(s.display_name)}</div>
           <div class="step-meta">
             <span class="mono">${durText}</span>
-            <span class="mono">${idx === activeIdx ? confPct + "%" : s.label}</span>
+            <span class="mono">${idx === activeIdx ? confPct + "%" : esc(s.label)}</span>
           </div>
           <div class="step-bar"><div class="step-bar-fill" style="width:${idx === activeIdx ? confPct : (s.status === "completed" || s.status === "slow" ? 100 : 0)}%"></div></div>
         </div>`;
@@ -212,7 +213,7 @@
       return `
         <div class="bn-row">
           <div class="bn-head">
-            <span><strong>${b.code}</strong> ${b.display_name}</span>
+            <span><strong>${esc(b.code)}</strong> ${esc(b.display_name)}</span>
             <span class="mono">${avg != null ? avg.toFixed(2) + "s" : "--"}${b.target_sec ? " / " + b.target_sec + "s" : ""}${b.timeout_count ? ` · 超时×${b.timeout_count}` : ""}</span>
           </div>
           <div class="bn-track"><div class="bn-fill ${cls}" style="width:${pct.toFixed(1)}%"></div></div>
@@ -227,7 +228,7 @@
       list.innerHTML = '<div class="empty-hint">暂无事件记录</div>';
       return;
     }
-    list.innerHTML = events.slice(0, 24).map((e) => {
+    list.innerHTML = events.map((e) => {
       const dot =
         e.kind === "cycle_completed" ? "ev-accent" :
         e.quality === "timeout" ? "ev-danger" :
@@ -240,7 +241,7 @@
         <div class="ev-row">
           <div class="ev-left">
             <span class="ev-dot ${dot}"></span>
-            <span><strong>C${e.cycle}</strong> ${e.step_code} ${e.step_name}</span>
+            <span><strong>C${e.cycle}</strong> ${esc(e.step_code)} ${esc(e.step_name)}</span>
           </div>
           <span class="mono muted">${tag}</span>
         </div>`;
@@ -248,7 +249,6 @@
   }
 
   function applyState(state) {
-    latestState = state;
     const sum = state.summary;
     const st = sum.station;
 
@@ -303,7 +303,7 @@
     }
 
     // HUD
-    const f = state.frame || {};
+    const f = state.running ? state.frame || {} : {};
     el("hudExpected").textContent = `${f.expected_code || ""} ${f.expected_name || "--"}`.trim();
     el("hudPred").textContent = f.top_label || "--";
     el("hudConf").textContent = `${((f.expected_confidence || 0) * 100).toFixed(1)}%`;
@@ -317,20 +317,26 @@
     el("kpiCycles").textContent = String(sum.completed_cycles);
     el("kpiLatestCt").textContent = sum.latest_ct_sec != null ? `${sum.latest_ct_sec.toFixed(2)}s` : "--";
     el("kpiAvgCt").textContent = sum.avg_ct_sec != null ? `${sum.avg_ct_sec.toFixed(2)}s` : "--";
-    el("kpiTaktRate").textContent = `${sum.takt_adherence_pct.toFixed(1)}%`;
+    el("kpiTaktRate").textContent = sum.completed_cycles ? `${sum.takt_adherence_pct.toFixed(1)}%` : "—";
     el("kpiSlow").textContent = String(sum.slow_steps);
     el("kpiTimeout").textContent = String(sum.timeout_steps);
-    el("kpiPassRate").textContent = `${Math.round(sum.pass_rate_pct)}%`;
+    const hasSteps = sum.pass_steps + sum.timeout_steps > 0;
+    el("kpiPassRate").textContent = hasSteps ? `${Math.round(sum.pass_rate_pct)}%` : "—";
 
     const circ = 226.2;
-    const offset = circ * (1 - Math.max(0, Math.min(100, sum.pass_rate_pct)) / 100);
+    const offset = hasSteps ? circ * (1 - sum.pass_rate_pct / 100) : circ;
     el("ringProgress").style.strokeDashoffset = offset.toFixed(1);
     el("ringProgress").style.stroke =
       sum.pass_rate_pct >= 90 ? "#10b981" : sum.pass_rate_pct >= 70 ? "#f59e0b" : "#fb7185";
 
+    el("btnStart").disabled = state.running;
+    el("btnPause").disabled = el("btnStop").disabled = el("btnMarkSample").disabled = !state.running;
     el("btnPause").textContent = state.paused ? "继续" : "暂停";
-    el("thresholdSlider").value = String(state.confidence_threshold);
-    el("thresholdVal").textContent = Number(state.confidence_threshold).toFixed(2);
+    // Telemetry arrives every 80 ms. Keep the user's value while dragging.
+    if (!el("thresholdSlider").matches(":active")) {
+      el("thresholdSlider").value = String(state.confidence_threshold);
+      el("thresholdVal").textContent = Number(state.confidence_threshold).toFixed(2);
+    }
 
     renderSteps(state.steps || [], state.active_index, f);
     renderCtChart(sum.cycle_times_sec || [], sum.takt_target_sec || 12.0);
@@ -340,11 +346,15 @@
 
   function connectTelemetry() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}/ws/telemetry`);
+    const ws = new WebSocket(`${proto}://${location.host}/ws/telemetry`);
     ws.onmessage = (ev) => {
-      try { applyState(JSON.parse(ev.data)); } catch (_) {}
+      applyState(JSON.parse(ev.data));
     };
-    ws.onclose = () => setTimeout(connectTelemetry, 1500);
+    ws.onclose = () => {
+      el("statusPill").className = "status-pill status-failed";
+      el("statusPill").textContent = "连接中断，正在重连";
+      setTimeout(connectTelemetry, 1500);
+    };
   }
 
   // Controls
@@ -368,7 +378,7 @@
           confidence_threshold: parseFloat(el("thresholdSlider").value),
         }),
       });
-      showToast(`已启动监测：${src}`);
+      showToast("已启动监测");
     } catch (err) {
       showToast(`启动失败：${err.message}`);
     }
@@ -380,7 +390,7 @@
 
   el("btnStop").addEventListener("click", async () => {
     await api("/api/control/stop", { method: "POST" });
-    showToast("已停止监测并保存运行日志");
+    showToast("已停止监测");
   });
 
   el("btnReset").addEventListener("click", async () => {
@@ -391,7 +401,7 @@
   el("btnMarkSample").addEventListener("click", async () => {
     try {
       const res = await api("/api/control/mark-sample", { method: "POST" });
-      showToast(`已沉淀困难样本：${res.label}`);
+      showToast(`已标记困难样本：${res.label}`);
     } catch (err) {
       showToast("请先启动监测再标记样本");
     }
@@ -429,7 +439,6 @@
   });
 
   function renderSimpleMarkdown(md) {
-    const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const inline = (s) => esc(s)
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -470,9 +479,9 @@
       });
       out.classList.remove("muted");
       out.innerHTML =
-        `<div class="grok-meta"><span>${res.provider} · ${res.model}</span>` +
-        `<span>${res.bottleneck_step ? "瓶颈: " + res.bottleneck_step : ""}</span></div>` +
-        `<div class="grok-headline">${res.headline}</div>` +
+        `<div class="grok-meta"><span>${esc(res.provider)} · ${esc(res.model)}</span>` +
+        `<span>${res.bottleneck_step ? "瓶颈工序 " + esc(res.bottleneck_step) : ""}</span></div>` +
+        `<div class="grok-headline">${esc(res.headline)}</div>` +
         renderSimpleMarkdown(res.analysis_markdown);
     } catch (err) {
       out.textContent = `诊断失败：${err.message}`;
@@ -480,22 +489,19 @@
   });
 
   // Dynamic N-step Config Modal
-  function renderStepEditorRows(steps) {
+  function appendStep(step, index) {
     const list = el("stepsEditorList");
-    list.innerHTML = steps.map((s, idx) => `
-      <div class="step-edit-row" data-idx="${idx}">
-        <input class="input-text se-code" value="${s.code}" placeholder="OP1" />
-        <input class="input-text se-label" value="${s.label}" placeholder="pick_unit" />
-        <input class="input-text se-name" value="${s.display_name}" placeholder="取料 / Pick" />
-        <input class="input-text se-target" type="number" step="0.1" value="${s.target_sec ?? ""}" placeholder="目标s" />
-        <button class="btn btn-danger btn-sm se-del" type="button">✕</button>
-      </div>`).join("");
-    list.querySelectorAll(".se-del").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        if (list.children.length <= 1) return showToast("至少保留 1 个 SOP 步骤");
-        btn.closest(".step-edit-row").remove();
-      });
+    const row = el("stepTemplate").content.firstElementChild.cloneNode(true);
+    if (index != null) row.dataset.idx = index;
+    row.querySelector(".se-code").value = step.code;
+    row.querySelector(".se-label").value = step.label;
+    row.querySelector(".se-name").value = step.display_name;
+    row.querySelector(".se-target").value = step.target_sec ?? "";
+    row.querySelector(".se-del").addEventListener("click", () => {
+      if (list.children.length <= 1) return showToast("至少保留 1 个 SOP 步骤");
+      row.remove();
     });
+    list.appendChild(row);
   }
 
   async function openConfigModal() {
@@ -506,45 +512,46 @@
     el("cfgTakt").value = currentConfig.station.takt_target_sec;
     el("cfgTimeout").value = currentConfig.engine.step_timeout_sec;
     el("cfgMesUrl").value = currentConfig.mes.endpoint || "";
-    renderStepEditorRows(currentConfig.steps || []);
-    el("configModal").classList.remove("hidden");
+    el("cfgMesEnabled").checked = currentConfig.mes.enabled;
+    el("stepsEditorList").replaceChildren();
+    currentConfig.steps.forEach(appendStep);
+    modal.showModal();
   }
 
-  el("btnOpenConfig").addEventListener("click", openConfigModal);
-  el("btnCloseConfig").addEventListener("click", () => el("configModal").classList.add("hidden"));
-  el("btnCancelConfig").addEventListener("click", () => el("configModal").classList.add("hidden"));
+  el("btnOpenConfig").addEventListener("click", () => {
+    openConfigModal().catch((err) => showToast(`配置加载失败：${err.message}`));
+  });
+  el("btnCloseConfig").addEventListener("click", () => modal.close());
+  el("btnCancelConfig").addEventListener("click", () => modal.close());
 
   el("btnAddStep").addEventListener("click", () => {
     const list = el("stepsEditorList");
-    const n = list.children.length + 1;
-    const row = document.createElement("div");
-    row.className = "step-edit-row";
-    row.innerHTML = `
-      <input class="input-text se-code" value="OP${n}" />
-      <input class="input-text se-label" value="step_${n}" />
-      <input class="input-text se-name" value="工序 ${n}" />
-      <input class="input-text se-target" type="number" step="0.1" value="2.5" />
-      <button class="btn btn-danger btn-sm se-del" type="button">✕</button>`;
-    row.querySelector(".se-del").addEventListener("click", () => {
-      if (list.children.length <= 1) return showToast("至少保留 1 个 SOP 步骤");
-      row.remove();
-    });
-    list.appendChild(row);
+    const codes = new Set(Array.from(list.querySelectorAll(".se-code"), (input) => input.value.trim()));
+    let n = list.children.length + 1;
+    while (codes.has(`OP${n}`)) n++;
+    appendStep({ code: `OP${n}`, label: `step_${n}`, display_name: `工序 ${n}`, target_sec: 2.5 });
+    list.lastElementChild.querySelector(".se-code").focus();
   });
 
   el("btnSaveConfig").addEventListener("click", async () => {
+    el("cfgMesUrl").required = el("cfgMesEnabled").checked;
+    for (const input of modal.querySelectorAll("input")) {
+      if (!input.reportValidity()) return;
+    }
     const rows = Array.from(el("stepsEditorList").querySelectorAll(".step-edit-row"));
     const steps = rows.map((r) => {
       const targetVal = r.querySelector(".se-target").value.trim();
       return {
+        ...currentConfig.steps[r.dataset.idx],
         code: r.querySelector(".se-code").value.trim(),
         label: r.querySelector(".se-label").value.trim(),
         display_name: r.querySelector(".se-name").value.trim(),
         target_sec: targetVal ? parseFloat(targetVal) : null,
       };
-    }).filter((s) => s.code && s.label && s.display_name);
-
-    if (!steps.length) return showToast("请至少填写一个有效工序步骤");
+    });
+    if (steps.some((s) => !s.code || !s.label || !s.display_name)) {
+      return showToast("请填写每道工序的编号、标签和显示名称");
+    }
 
     const updated = structuredClone(currentConfig);
     updated.station.factory = el("cfgFactory").value.trim() || updated.station.factory;
@@ -553,19 +560,19 @@
     updated.station.takt_target_sec = parseFloat(el("cfgTakt").value) || 12.0;
     updated.engine.step_timeout_sec = parseFloat(el("cfgTimeout").value) || 6.5;
     updated.mes.endpoint = el("cfgMesUrl").value.trim();
-    updated.mes.enabled = Boolean(updated.mes.endpoint);
+    updated.mes.enabled = el("cfgMesEnabled").checked;
     updated.steps = steps;
 
     try {
       await api("/api/config", { method: "PUT", body: JSON.stringify(updated) });
-      el("configModal").classList.add("hidden");
-      showToast("SOP 配置已保存并热生效");
+      modal.close();
+      showToast("工位配置已更新");
     } catch (err) {
       showToast(`保存失败：${err.message}`);
     }
   });
 
   // Boot
-  api("/api/state").then(applyState).catch(() => {});
+  api("/api/state").then(applyState).catch(() => showToast("正在等待实时数据"));
   connectTelemetry();
 })();

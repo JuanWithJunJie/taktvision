@@ -15,6 +15,7 @@ data/pending/
 artifacts/*.pt
 artifacts/*.onnx
 *.html
+!/src/taktvision/web/static/index.html
 evaluate_report.json
 .env
 .idea/

@@ -21,10 +21,9 @@ python -m pip install -e .
 taktvision serve --demo
 ```
 
-Open the [cycle report](http://127.0.0.1:8000/api/report) after a few cycles. Refresh for a new snapshot. The [live state](http://127.0.0.1:8000/api/state) shows the current run as JSON. Look for `is_demo: true` and `backend: "demo-simulator"`.
+Open the [live dashboard](http://127.0.0.1:8000/). With `--demo`, the station starts automatically. Look for **LIVE · DEMO** and two moving hands. The cycle chart fills in as each unit finishes. Without `--demo`, select **模拟工位** and click **开始监测** to start.
 
-> [!NOTE]
-> The dashboard file `src/taktvision/web/static/index.html` is missing from this checkout. Opening `/` returns HTTP 500. The report, live state and [interactive API](http://127.0.0.1:8000/docs) work independently.
+Open the [cycle report](http://127.0.0.1:8000/api/report) for a snapshot, inspect the [live state](http://127.0.0.1:8000/api/state) as JSON or explore the [interactive API](http://127.0.0.1:8000/docs).
 
 ## Find the slow step
 

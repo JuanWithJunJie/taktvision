@@ -21,10 +21,9 @@ python -m pip install -e .
 taktvision serve --demo
 ```
 
-等工位跑完几轮，打开[节拍报表](http://127.0.0.1:8000/api/report)，刷新即可查看新结果。在[当前工位状态](http://127.0.0.1:8000/api/state)里找到 `is_demo: true` 和 `backend: "demo-simulator"`，就说明模拟器已启动。
+打开[实时看板](http://127.0.0.1:8000/)。使用 `--demo` 时，模拟工位会自动启动。看到 **LIVE · DEMO** 和移动的双手，就说明数据已接通。完成第一件后，周期用时会出现在趋势图里。若启动时没有加 `--demo`，选择「模拟工位」并点击「开始监测」即可。
 
-> [!NOTE]
-> 当前仓库缺少看板首页文件 `src/taktvision/web/static/index.html`，直接访问 `/` 会返回 HTTP 500。可以直接打开上面的报表、工位状态或[交互式 API 文档](http://127.0.0.1:8000/docs)。
+点击「节拍报表」可查看[报表快照](http://127.0.0.1:8000/api/report)。调试时可直接打开[工位状态 JSON](http://127.0.0.1:8000/api/state) 或[交互式 API 文档](http://127.0.0.1:8000/docs)。
 
 ## 找出慢工序
 
